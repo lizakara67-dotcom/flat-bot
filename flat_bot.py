@@ -49,21 +49,32 @@ def http(url, data=None):
         return r.read().decode("utf-8", "replace")
 
 
+OTO_PATHS = ["zoliborz", "bielany", "praga--polnoc", "srodmiescie", "mokotow/stary-mokotow"]
+OTO_PAGES = 2  # свежие объявления всегда в начале выдачи (сортировка по дате)
+
+
 def fetch_otodom():
     items = []
-    for page in range(1, MAX_PAGES + 1):
-        q = urllib.parse.urlencode({
-            "limit": 36, "page": page, "priceMax": MAX_PRICE, "areaMin": MIN_AREA,
-            "by": "LATEST", "direction": "DESC",
-            "ownerTypeSingleSelect": "PRIVATE"})
-        html = http(f"{BASE}?{q}")
-        m = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, re.S)
-        if not m:
-            break
-        data = json.loads(m.group(1))["props"]["pageProps"]["data"]["searchAds"]
-        items += data["items"]
-        if page >= data["pagination"]["totalPages"]:
-            break
+    prefix = "mazowieckie/warszawa/warszawa/warszawa/"
+    for path in OTO_PATHS:
+        for page in range(1, OTO_PAGES + 1):
+            q = urllib.parse.urlencode({
+                "limit": 36, "page": page, "priceMax": MAX_PRICE, "areaMin": MIN_AREA,
+                "by": "LATEST", "direction": "DESC"})
+            try:
+                html = http(f"https://www.otodom.pl/pl/wyniki/wynajem/mieszkanie/{prefix}{path}?{q}")
+            except Exception as e:
+                print("Otodom недоступен:", path, e, flush=True)
+                break
+            m = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, re.S)
+            if not m:
+                print("Otodom: нет данных на странице", path, flush=True)
+                break
+            data = json.loads(m.group(1))["props"]["pageProps"]["data"]["searchAds"]
+            items += data["items"]
+            if page >= data["pagination"]["totalPages"]:
+                break
+            time.sleep(1.5)
         time.sleep(1.5)
     return items
 
@@ -176,8 +187,10 @@ def run_once(env, dry=False):
     seen = seen or set()
     # первый запуск (или первый запуск с OLX): шлём только 5 свежих, остальное помечаем просмотренным
     first_run = not any(i.startswith("olx-") for i in seen)
-    found = [f for f in (parse(i) for i in fetch_otodom()) if f and matches(f)]
-    found += [f for f in (parse_olx(a) for a in fetch_olx()) if f and matches(f)]
+    oto = {f["id"]: f for f in (parse(i) for i in fetch_otodom()) if f and matches(f)}
+    olx = {f["id"]: f for f in (parse_olx(a) for a in fetch_olx()) if f and matches(f)}
+    print(f"Otodom: {len(oto)}, OLX: {len(olx)}", flush=True)
+    found = list(oto.values()) + list(olx.values())
     new = [f for f in found if f["id"] not in seen]
     print(f"{time.strftime('%H:%M:%S')} подходящих: {len(found)}, новых: {len(new)}", flush=True)
     # при первом запуске шлём только 5 свежих, остальное помечаем как просмотренное
